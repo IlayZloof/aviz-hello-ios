@@ -63,8 +63,9 @@ platform :ios do
         signingStyle: "automatic",
         teamID: TEAM_ID
       },
+      # gym forwards xcargs to both archive and export; passing export_xcargs
+      # too duplicates the auth flags and xcodebuild -exportArchive rejects that.
       xcargs: auth_args,
-      export_xcargs: auth_args,
       output_directory: "build_output",
       output_name: "AvizHello.ipa"
     )
