@@ -88,16 +88,33 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
 
           shot() { # name appearance content_size
+            xcrun simctl terminate "$UDID" co.aviz.hello || true
             xcrun simctl ui "$UDID" appearance "$2"
             xcrun simctl ui "$UDID" content_size "$3" || true
-            xcrun simctl terminate "$UDID" co.aviz.hello || true
+            sleep 5   # let the appearance / text-size change settle
             xcrun simctl launch "$UDID" co.aviz.hello
-            sleep 6
+            sleep 10  # wait for the first frame to render
             xcrun simctl io "$UDID" screenshot --type=png "$OUT/$1.png"
           }
           shot 01-hello-light light large
-          shot 02-hello-dark dark large
-          shot 03-hello-large-text light accessibility-large
+          shot 02-hello-large-text light accessibility-large
+          shot 03-hello-dark dark large
+
+          # App Store Connect rejects screenshots with an alpha channel: flatten to RGB.
+          python3 -m pip install --quiet --user --break-system-packages pillow \
+            || python3 -m pip install --quiet --user pillow
+          python3 - "$OUT" <<'PY'
+          import glob, sys
+          from PIL import Image
+          for f in sorted(glob.glob(sys.argv[1] + "/*.png")):
+              im = Image.open(f)
+              if im.mode != "RGB":
+                  bg = Image.new("RGB", im.size, (0, 0, 0))
+                  bg.paste(im.convert("RGBA"), mask=im.convert("RGBA").split()[3])
+                  bg.save(f, "PNG")
+              im = Image.open(f)
+              print(f, im.size, im.mode)
+          PY
 
           for f in "$OUT"/*.png; do
             echo "$f: $(sips -g pixelWidth -g pixelHeight "$f" | awk '/pixel/ {printf "%s ", $2}')"
