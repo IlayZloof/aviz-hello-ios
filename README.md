@@ -43,3 +43,8 @@ Or Actions → TestFlight → Run workflow. The job waits for TestFlight process
 - Active Apple Developer Program membership with the latest agreements accepted.
 - Bundle ID `co.aviz.hello` registered and an App Store Connect app record created for it.
 - If the bundle ID changes, update `project.yml`, `APP_IDENTIFIER` in the workflow, and `fastlane/Appfile`.
+
+## Screenshots and App Store pages
+
+- `.github/workflows/screenshots.yml` (manual) builds the app for a 6.9-inch iPhone simulator and uploads 1320x2868 screenshots as the `screenshots-6.9in` artifact. It needs no secrets.
+- Privacy policy and support pages live in `docs/` and are served by GitHub Pages: <https://ilayzloof.github.io/aviz-hello-ios/privacy.html> and <https://ilayzloof.github.io/aviz-hello-ios/support.html>.

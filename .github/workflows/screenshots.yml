@@ -1,0 +1,113 @@
+name: Screenshots
+
+# Takes App Store screenshots (6.9-inch iPhone) of the real app in the
+# simulator. Needs no secrets: it builds for the simulator, unsigned.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+
+      - name: Pick a 6.9-inch iPhone simulator
+        id: sim
+        run: |
+          xcrun simctl list runtimes
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, subprocess, re
+          j = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "-j"]))
+          # 6.9-inch devices (1320x2868), newest first
+          prefs = ["iPhone 17 Pro Max", "iPhone 16 Pro Max"]
+          ios = [r for r in j["runtimes"] if r.get("isAvailable") and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS")]
+          ios.sort(key=lambda r: [int(x) for x in re.findall(r"\d+", r["version"])], reverse=True)
+          chosen = None
+          for name in prefs:
+              for rt in ios:
+                  for d in j["devices"].get(rt["identifier"], []):
+                      if d["name"] == name and d.get("isAvailable"):
+                          chosen = (d["udid"], name, rt["version"]); break
+                  if chosen: break
+              if chosen: break
+          if not chosen:
+              # create one from the device type if no device exists yet
+              types = {t["name"]: t["identifier"] for t in j["devicetypes"]}
+              for name in prefs:
+                  if name in types and ios:
+                      udid = subprocess.check_output(["xcrun", "simctl", "create", name + " shots", types[name], ios[0]["identifier"]]).decode().strip()
+                      chosen = (udid, name, ios[0]["version"]); break
+          if not chosen:
+              raise SystemExit("No 6.9-inch iPhone simulator available")
+          print(f"udid={chosen[0]}")
+          print(f"name={chosen[1]}")
+          print(f"ios={chosen[2]}")
+          PY
+          cat "$GITHUB_OUTPUT"
+
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project AvizHello.xcodeproj -scheme AvizHello -configuration Debug \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO | tail -n 40
+
+      - name: Boot, install, screenshot
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          set -euo pipefail
+          APP=build/dd/Build/Products/Debug-iphonesimulator/AvizHello.app
+          OUT=screenshots
+          mkdir -p "$OUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" \
+            --batteryState charged --batteryLevel 100 \
+            --cellularMode active --cellularBars 4 --wifiBars 3 --dataNetwork wifi || true
+          xcrun simctl install "$UDID" "$APP"
+
+          shot() { # name appearance content_size
+            xcrun simctl ui "$UDID" appearance "$2"
+            xcrun simctl ui "$UDID" content_size "$3" || true
+            xcrun simctl terminate "$UDID" co.aviz.hello || true
+            xcrun simctl launch "$UDID" co.aviz.hello
+            sleep 6
+            xcrun simctl io "$UDID" screenshot --type=png "$OUT/$1.png"
+          }
+          shot 01-hello-light light large
+          shot 02-hello-dark dark large
+          shot 03-hello-large-text light accessibility-large
+
+          for f in "$OUT"/*.png; do
+            echo "$f: $(sips -g pixelWidth -g pixelHeight "$f" | awk '/pixel/ {printf "%s ", $2}')"
+          done
+          echo "Device: ${{ steps.sim.outputs.name }} (iOS ${{ steps.sim.outputs.ios }})"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-6.9in
+          path: screenshots/*.png
+          if-no-files-found: warn
